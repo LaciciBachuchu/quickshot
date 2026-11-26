@@ -198,6 +198,7 @@ final class TextBoxEditor: NSTextView {
 
 final class CanvasView: NSView, NSTextViewDelegate {
     let image: NSImage
+    private var lastPanLocation: NSPoint?
     var annotations: [Annotation] = []
     var current: Annotation?
     var tool: Tool = .pen
@@ -388,6 +389,24 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     override func resetCursorRects() { addCursorRect(imageRect, cursor: .crosshair) }
 
+    override func rightMouseDown(with event: NSEvent) {
+        guard let scrollView = enclosingScrollView, scrollView.magnification > scrollView.minMagnification else { return }
+        lastPanLocation = event.locationInWindow
+        NSCursor.closedHand.set()
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        guard let previous = lastPanLocation, let scrollView = enclosingScrollView as? EditorScrollView else { return }
+        scrollView.pan(from: previous, to: event.locationInWindow)
+        lastPanLocation = event.locationInWindow
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        lastPanLocation = nil
+        let point = convert(event.locationInWindow, from: nil)
+        (imageRect.contains(point) && visibleRect.contains(point) ? NSCursor.crosshair : .arrow).set()
+    }
+
     override func mouseDown(with event: NSEvent) {
         let vp = convert(event.locationInWindow, from: nil)
         if editingIndex != nil {   // 正在编辑：点别处先结束编辑
@@ -505,6 +524,44 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 }
 
+private final class EditorScrollView: NSScrollView {
+    var onMagnificationChange: (CGFloat) -> Void = { _ in }
+    private var reportedMagnification: CGFloat = 1
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        let value = magnification
+        guard clipView === contentView, value != reportedMagnification else { return }
+        reportedMagnification = value
+        onMagnificationChange(value)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let zoomWithModifier = event.modifierFlags.contains(.command)
+        // A discrete wheel zooms. Two-finger scrolling on a trackpad still pans.
+        if event.hasPreciseScrollingDeltas && !zoomWithModifier {
+            super.scrollWheel(with: event)
+        } else if event.momentumPhase.isEmpty, event.scrollingDeltaY != 0 {
+            let speed = event.hasPreciseScrollingDeltas ? 0.012 : 0.16
+            let anchor = contentView.convert(event.locationInWindow, from: nil)
+            setMagnification(magnification * exp(event.scrollingDeltaY * speed), centeredAt: anchor)
+        }
+    }
+
+    func zoom(by factor: CGFloat) {
+        let bounds = contentView.bounds
+        setMagnification(magnification * factor, centeredAt: NSPoint(x: bounds.midX, y: bounds.midY))
+    }
+
+    func pan(from previous: NSPoint, to current: NSPoint) {
+        let start = contentView.convert(previous, from: nil)
+        let end = contentView.convert(current, from: nil)
+        let proposed = contentView.bounds.offsetBy(dx: start.x - end.x, dy: start.y - end.y)
+        contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
+        reflectScrolledClipView(contentView)
+    }
+}
+
 final class EditorWindow: NSWindow {
     var onRedo: () -> Void = {}
 
@@ -530,6 +587,9 @@ final class EditorWindow: NSWindow {
 final class EditorController: NSObject, NSWindowDelegate {
     let window: EditorWindow
     let canvas: CanvasView
+    private let scrollView = EditorScrollView()
+    private let zoomControl = NSSegmentedControl(labels: ["−", "100%", "+"], trackingMode: .momentary,
+                                                 target: nil, action: nil)
     let file: URL
     var onClose: () -> Void = {}
     let colors: [NSColor] = [.systemRed, .systemYellow, .systemGreen, .systemBlue, .black, .white]
@@ -577,6 +637,18 @@ final class EditorController: NSObject, NSWindowDelegate {
         let h = min(w * aspect, maxH)                  // 极端细长图才会在左右留边
         window.setContentSize(NSSize(width: w, height: h + barHeight))
         window.contentMinSize = NSSize(width: minCanvasWidth, height: min(minCanvasWidth * aspect, maxH) + barHeight)
+        resizeCanvas()
+    }
+
+    func windowDidResize(_ notification: Notification) { resizeCanvas() }
+
+    private func resizeCanvas() {
+        window.contentView?.layoutSubtreeIfNeeded()
+        // Use the viewport frame, which is in window points even when its bounds zoom.
+        let size = scrollView.contentView.frame.size
+        guard size.width > 0, size.height > 0, canvas.frame.size != size else { return }
+        canvas.setFrameSize(size)
+        canvas.needsDisplay = true
     }
 
     // 拖动改变窗口大小时保持图片比例
@@ -631,6 +703,21 @@ final class EditorController: NSObject, NSWindowDelegate {
         history.spacing = 4
         updateHistoryButtons()
 
+        zoomControl.segmentStyle = .rounded
+        zoomControl.setWidth(28, forSegment: 0)
+        zoomControl.setWidth(48, forSegment: 1)
+        zoomControl.setWidth(28, forSegment: 2)
+        zoomControl.setToolTip("缩小", forSegment: 0)
+        zoomControl.setToolTip("适合窗口", forSegment: 1)
+        zoomControl.setToolTip("放大", forSegment: 2)
+        zoomControl.setAccessibilityLabel("画布缩放")
+        zoomControl.target = self
+        zoomControl.action = #selector(zoomChanged(_:))
+
+        let finder = NSButton(image: NSImage(systemSymbolName: "folder", accessibilityDescription: "在访达中打开")!,
+                              target: self, action: #selector(revealInFinder))
+        finder.bezelStyle = .rounded
+        finder.toolTip = "在访达中打开"
         let preview = NSButton(image: NSImage(systemSymbolName: "arrow.up.forward.app", accessibilityDescription: "用预览打开")!,
                                target: self, action: #selector(openInPreview))
         preview.bezelStyle = .rounded
@@ -649,12 +736,24 @@ final class EditorController: NSObject, NSWindowDelegate {
         trash.keyEquivalentModifierMask = .command
         trash.toolTip = "删除这张截图 ⌘⌫（移到废纸篓）"
 
-        let bar = NSStackView(views: [tools, colorRow, width, history, spacer, trash, preview, done])
+        let bar = NSStackView(views: [tools, colorRow, width, history, zoomControl, spacer, trash, finder, preview, done])
         bar.spacing = 12
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
 
+        scrollView.documentView = canvas
+        scrollView.allowsMagnification = true
+        scrollView.minMagnification = 1
+        scrollView.maxMagnification = 8
+        scrollView.hasHorizontalScroller = true
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.backgroundColor = .underPageBackgroundColor
+        scrollView.onMagnificationChange = { [weak self] value in self?.updateZoomControl(value) }
+        updateZoomControl(scrollView.magnification)
+
         let content = window.contentView!
-        for v in [bar, canvas] as [NSView] {   // bar 必须是第一个子视图，fitToImage 用它算最小宽度
+        for v in [bar, scrollView] as [NSView] {   // bar 必须是第一个子视图，fitToImage 用它算最小宽度
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -663,10 +762,10 @@ final class EditorController: NSObject, NSWindowDelegate {
             bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             bar.heightAnchor.constraint(equalToConstant: barHeight),
-            canvas.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
     }
 
@@ -707,6 +806,23 @@ final class EditorController: NSObject, NSWindowDelegate {
         undoButton.isEnabled = canvas.canUndo
         redoButton.isEnabled = canvas.canRedo
     }
+    private func updateZoomControl(_ magnification: CGFloat) {
+        let percentage = "\(Int((magnification * 100).rounded()))%"
+        if zoomControl.label(forSegment: 1) != percentage { zoomControl.setLabel(percentage, forSegment: 1) }
+        zoomControl.setEnabled(magnification > scrollView.minMagnification, forSegment: 0)
+        zoomControl.setEnabled(magnification < scrollView.maxMagnification, forSegment: 2)
+    }
+
+    @objc private func zoomChanged(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0: scrollView.zoom(by: 1 / 1.25)
+        case 1: scrollView.magnification = scrollView.minMagnification
+        case 2: scrollView.zoom(by: 1.25)
+        default: break
+        }
+    }
+
+    @objc func revealInFinder() { NSWorkspace.shared.activateFileViewerSelecting([file]) }
     @objc func openInPreview() { NSWorkspace.shared.open(file) }
     @objc func doneClicked() { window.close() }
 

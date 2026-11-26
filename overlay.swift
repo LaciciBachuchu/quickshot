@@ -1,6 +1,6 @@
 import AppKit
 
-// 自己的选区遮罩：左键拖动框选区域，右键单击截取鼠标下的窗口，Esc 取消
+// 选区遮罩：左键拖动框选，右键截取鼠标下的窗口或整屏，Esc 取消
 // 系统的 screencapture -i 不支持右键，所以这里自己画遮罩，选好后从冻结画面裁剪（见 capture.swift）
 
 enum CaptureTarget {
@@ -255,7 +255,7 @@ final class OverlayView: NSView {
         }
         let dot = NSTextField(labelWithString: "·")
         dot.textColor = .secondaryLabelColor
-        let row = NSStackView(views: [item("rectangle.dashed", "左键框选范围"), dot, item("macwindow", "右键截取窗口")])
+        let row = NSStackView(views: [item("rectangle.dashed", "左键框选范围"), dot, item("macwindow", "右键截取窗口或屏幕")])
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         let size = row.fittingSize
@@ -531,7 +531,8 @@ final class OverlayView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        controller?.pickWindow(at: globalPoint(event))
+        guard let window else { return }
+        controller?.pickWindowOrScreen(at: globalPoint(event), screenFrame: window.frame)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -659,8 +660,11 @@ final class SelectionOverlay {
         for v in views { v.hovered = nil }
     }
 
-    func pickWindow(at point: NSPoint) {
-        guard let w = window(at: point) else { NSSound.beep(); return }   // 桌面空白处没有窗口
+    func pickWindowOrScreen(at point: NSPoint, screenFrame: NSRect) {
+        guard let w = window(at: point) else {
+            finish(.region(toCG(screenFrame)))
+            return
+        }
         // 同一个 App 在这个窗口附近展开的菜单 / 下拉框一起带上
         let near = w.frame.insetBy(dx: -40, dy: -40)
         finish(.window(w.id, w.frame, popups: popups.filter { $0.pid == w.pid && $0.frame.intersects(near) }.map(\.frame)))

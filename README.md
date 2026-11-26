@@ -1,13 +1,13 @@
 # QuickShot
 
-A tiny macOS menu bar screenshot tool. Press the hotkey (or click the icon), **drag to select, release to capture** — no resizing a selection box afterwards. Right-click captures the window under the cursor.
+A tiny macOS menu bar screenshot tool. Press the hotkey (or click the icon), **drag to select, release to capture** — no resizing a selection box afterwards. Right-click captures the window under the cursor or the current display when the pointer is over empty desktop space.
 
-一个极简的 macOS 菜单栏截图工具：按快捷键（或点图标）就出十字光标，**直接拖动框选，松手即截图**，不用再调整选框；右键单击截取鼠标下的窗口。
+一个极简的 macOS 菜单栏截图工具：按快捷键（或点图标）就出十字光标，**直接拖动框选，松手即截图**，不用再调整选框。右键截取鼠标下的窗口，在桌面空白处右键则截取鼠标所在的整块屏幕。
 
 ## Features / 功能
 
-- **Left-drag** selects a region, **right-click** captures the whole window under the cursor (rendered on its own, so parts covered by other windows are included, no shadow; menus the app has open next to it are layered on top), `Esc` cancels
-  左键拖动框选区域，右键单击截取整个窗口（单独渲染，被其他窗口挡住的部分也完整，不带阴影；这个 App 在窗口旁展开的菜单会叠加进来），Esc 取消
+- **Left-drag** selects a region, **right-click** captures the window under the cursor or the current display. Window captures include covered parts and nearby menus, with no shadow. `Esc` cancels
+  左键拖动框选区域，右键截取完整窗口（含被遮挡的部分和窗口旁的菜单，不带阴影）或当前整块屏幕，Esc 取消
 - Captures open menus, dropdowns and popovers: the moment you press the hotkey every screen is frozen with ScreenCaptureKit, the overlay shows that frozen image and the result is cropped from it. The overlay never takes focus, so other apps' menus stay open
   能截到展开的菜单、下拉框、弹出框：按下快捷键的瞬间用 ScreenCaptureKit 把每块屏幕冻结下来，选区遮罩显示这张冻结画面，结果从中裁剪；遮罩不会抢焦点，别的 App 的菜单不会被关掉
 - A Liquid Glass hint follows the cursor; the window under the cursor gets a Liquid Glass outline that glides between windows (macOS 26+). The rest of the screen is left untouched.
@@ -20,6 +20,8 @@ A tiny macOS menu bar screenshot tool. Press the hotkey (or click the icon), **d
   右下角缩略图：可直接拖进其他 App，右键删除，单击打开标注
 - Annotation window: pen / rectangle / ellipse / arrow / mosaic / text, 6 colors, 3 widths, `⌘Z` undo / `⌘⇧Z` redo (also toolbar buttons) — every stroke is synced to the clipboard and the file immediately; `⌘⌫` moves the screenshot to the Trash
   标注窗口：画笔 / 矩形 / 椭圆 / 箭头 / 马赛克 / 文字，6 种颜色、3 种粗细，⌘Z 撤销 / ⌘⇧Z 重做（工具栏也有按钮），每一笔实时同步到剪贴板和文件；⌘⌫ 删除（移到废纸篓）
+- The editor supports pinch or mouse-wheel zoom, right-drag to pan, toolbar zoom controls, and Reveal in Finder. Click the zoom percentage to fit the image to the window
+  编辑器支持捏合或鼠标滚轮缩放、右键拖动画布、工具栏缩放按钮，以及「在访达中打开」。点击倍率可恢复为适合窗口
 - Text: click to drop an anchor; a text box with a leader line appears for typing. Drag the box to move it, drag its corner to resize, double-click to edit again. Color follows the selected color, size follows thin / medium / thick
   文字：点一下放锚点，旁边出现带引线的文本框直接输入；拖动文本框移动，拖右下角调整大小，双击再次编辑；颜色跟随当前颜色，字号跟随粗细档位
 - Mosaic: drag to smear a pixelated brush over sensitive content; brush size follows the thin / medium / thick setting

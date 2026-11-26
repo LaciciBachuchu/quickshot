@@ -4,7 +4,7 @@ import ScreenCaptureKit
 import ServiceManagement
 import Carbon.HIToolbox
 
-// 菜单栏截图：左键点图标或按快捷键（默认 ⌘⇧2）→ 左键拖动框选 / 右键单击截取窗口；菜单栏图标右键 → 菜单
+// 菜单栏截图：左键点图标或按快捷键（默认 ⌘⇧2）→ 左键拖动框选 / 右键截取窗口或屏幕；菜单栏图标右键 → 菜单
 // 截完右下角弹出缩略图：点击打开标注窗口（改动实时同步到剪贴板），可直接拖进微信/邮件等，几秒后自动消失
 
 // MARK: - 快捷键
@@ -294,6 +294,7 @@ final class ThumbnailView: NSView, NSDraggingSource {
 }
 
 final class ThumbnailPanel {
+    private static let displayDuration: TimeInterval = 12
     let panel: NSPanel
     var timer: Timer?
     var dragging = false
@@ -355,7 +356,7 @@ final class ThumbnailPanel {
 
     func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.dismiss() }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.displayDuration, repeats: false) { [weak self] _ in self?.dismiss() }
     }
 
     func dismiss() {
@@ -499,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let freeze = Task { [screens = currentScreens()] in await ScreenFreezer.captureAll(screens) }
         freezeTask = freeze
         windowsTask = Task { await ScreenFreezer.shareableWindows() }
-        // 左键拖选区域 / 右键选窗口，Esc 取消
+        // 左键拖选区域 / 右键选窗口或屏幕，Esc 取消
         registerEsc()
         let overlay = readyOverlay()
         // 遮罩先透明就位，拍完（约 30ms）连同冻结画面一起显示
