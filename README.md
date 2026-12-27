@@ -20,8 +20,8 @@ A tiny macOS menu bar screenshot tool. Press the hotkey (or click the icon), **d
   右下角缩略图：可直接拖进其他 App，右键删除，单击打开标注
 - Annotation window: pen / rectangle / ellipse / arrow / mosaic / text, 6 colors, 3 widths, `⌘Z` undo / `⌘⇧Z` redo (also toolbar buttons) — every stroke is synced to the clipboard and the file immediately; `⌘⌫` moves the screenshot to the Trash
   标注窗口：画笔 / 矩形 / 椭圆 / 箭头 / 马赛克 / 文字，6 种颜色、3 种粗细，⌘Z 撤销 / ⌘⇧Z 重做（工具栏也有按钮），每一笔实时同步到剪贴板和文件；⌘⌫ 删除（移到废纸篓）
-- The editor supports pinch or mouse-wheel zoom, right-drag to pan, toolbar zoom controls, and Reveal in Finder. Click the zoom percentage to fit the image to the window
-  编辑器支持捏合或鼠标滚轮缩放、右键拖动画布、工具栏缩放按钮，以及「在访达中打开」。点击倍率可恢复为适合窗口
+- The editor supports pinch or mouse-wheel zoom, right-drag to pan, toolbar zoom controls, and Reveal in Finder. Click the zoom percentage to fit the window, or double-click it to enter a custom value
+  编辑器支持捏合或鼠标滚轮缩放、右键拖动画布、工具栏缩放按钮，以及「在访达中打开」。单击倍率恢复为适合窗口，双击可输入自定义倍率
 - Text: click to drop an anchor; a text box with a leader line appears for typing. Drag the box to move it, drag its corner to resize, double-click to edit again. Color follows the selected color, size follows thin / medium / thick
   文字：点一下放锚点，旁边出现带引线的文本框直接输入；拖动文本框移动，拖右下角调整大小，双击再次编辑；颜色跟随当前颜色，字号跟随粗细档位
 - Mosaic: drag to smear a pixelated brush over sensitive content; brush size follows the thin / medium / thick setting

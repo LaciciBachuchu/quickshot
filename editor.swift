@@ -390,7 +390,9 @@ final class CanvasView: NSView, NSTextViewDelegate {
     override func resetCursorRects() { addCursorRect(imageRect, cursor: .crosshair) }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard let scrollView = enclosingScrollView, scrollView.magnification > scrollView.minMagnification else { return }
+        guard let scrollView = enclosingScrollView as? EditorScrollView else { return }
+        scrollView.stopZoom()
+        guard scrollView.magnification > scrollView.minMagnification else { return }
         lastPanLocation = event.locationInWindow
         NSCursor.closedHand.set()
     }
@@ -408,6 +410,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        (enclosingScrollView as? EditorScrollView)?.stopZoom()
         let vp = convert(event.locationInWindow, from: nil)
         if editingIndex != nil {   // 正在编辑：点别处先结束编辑
             if let tv = textEditor, tv.frame.contains(vp) { return }
@@ -527,6 +530,14 @@ final class CanvasView: NSView, NSTextViewDelegate {
 private final class EditorScrollView: NSScrollView {
     var onMagnificationChange: (CGFloat) -> Void = { _ in }
     private var reportedMagnification: CGFloat = 1
+    private struct ZoomTransition {
+        let start: TimeInterval
+        let from: CGFloat
+        let to: CGFloat
+        let anchorInWindow: NSPoint
+    }
+    private var transition: ZoomTransition?
+    private var zoomTimer: Timer?
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
@@ -537,20 +548,55 @@ private final class EditorScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let zoomWithModifier = event.modifierFlags.contains(.command)
-        // A discrete wheel zooms. Two-finger scrolling on a trackpad still pans.
-        if event.hasPreciseScrollingDeltas && !zoomWithModifier {
+        guard event.momentumPhase.isEmpty else { return }
+        let delta = event.scrollingDeltaY
+        if delta == 0 {
             super.scrollWheel(with: event)
-        } else if event.momentumPhase.isEmpty, event.scrollingDeltaY != 0 {
-            let speed = event.hasPreciseScrollingDeltas ? 0.012 : 0.16
-            let anchor = contentView.convert(event.locationInWindow, from: nil)
-            setMagnification(magnification * exp(event.scrollingDeltaY * speed), centeredAt: anchor)
+        } else {
+            let speed = event.hasPreciseScrollingDeltas ? 0.008 : 0.13
+            zoom(by: exp(delta * speed), at: event.locationInWindow)
         }
     }
 
-    func zoom(by factor: CGFloat) {
+    override func magnify(with event: NSEvent) {
+        stopZoom()
+        super.magnify(with: event)
+    }
+
+    func zoom(by factor: CGFloat, at anchor: NSPoint? = nil) {
+        zoom(to: (transition?.to ?? magnification) * factor, at: anchor)
+    }
+
+    func zoom(to value: CGFloat, at anchor: NSPoint? = nil) {
+        let to = min(max(value, minMagnification), maxMagnification)
+        guard to != (transition?.to ?? magnification) else { return }
         let bounds = contentView.bounds
-        setMagnification(magnification * factor, centeredAt: NSPoint(x: bounds.midX, y: bounds.midY))
+        let center = contentView.convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+        transition = ZoomTransition(start: ProcessInfo.processInfo.systemUptime, from: magnification,
+                                    to: to, anchorInWindow: anchor ?? center)
+        guard zoomTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.advanceZoom()
+        }
+        zoomTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func advanceZoom() {
+        guard let transition else { return }
+        let progress = min(1, (ProcessInfo.processInfo.systemUptime - transition.start) / 0.16)
+        let eased = 1 - pow(1 - progress, 3)
+        let value = transition.from * pow(transition.to / transition.from, eased)
+        let anchor = contentView.convert(transition.anchorInWindow, from: nil)
+        setMagnification(progress == 1 ? transition.to : value, centeredAt: anchor)
+        if progress == 1 { stopZoom() }
+    }
+
+    func stopZoom() {
+        zoomTimer?.invalidate()
+        zoomTimer = nil
+        transition = nil
     }
 
     func pan(from previous: NSPoint, to current: NSPoint) {
@@ -559,6 +605,22 @@ private final class EditorScrollView: NSScrollView {
         let proposed = contentView.bounds.offsetBy(dx: start.x - end.x, dy: start.y - end.y)
         contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
         reflectScrolledClipView(contentView)
+    }
+}
+
+private final class ZoomControl: NSSegmentedControl {
+    private(set) var clickCount: Int?
+    var onPercentageDoubleClick: () -> Void = {}
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount >= 2, abs(point.x - bounds.midX) <= width(forSegment: 1) / 2 {
+            onPercentageDoubleClick()
+            return
+        }
+        clickCount = event.clickCount
+        defer { clickCount = nil }
+        super.mouseDown(with: event)
     }
 }
 
@@ -588,8 +650,9 @@ final class EditorController: NSObject, NSWindowDelegate {
     let window: EditorWindow
     let canvas: CanvasView
     private let scrollView = EditorScrollView()
-    private let zoomControl = NSSegmentedControl(labels: ["−", "100%", "+"], trackingMode: .momentary,
-                                                 target: nil, action: nil)
+    private let zoomControl = ZoomControl(frame: .zero)
+    private var pendingZoomReset: Timer?
+    private var zoomPopover: NSPopover?
     let file: URL
     var onClose: () -> Void = {}
     let colors: [NSColor] = [.systemRed, .systemYellow, .systemGreen, .systemBlue, .black, .white]
@@ -703,16 +766,21 @@ final class EditorController: NSObject, NSWindowDelegate {
         history.spacing = 4
         updateHistoryButtons()
 
+        zoomControl.segmentCount = 3
+        zoomControl.trackingMode = .momentary
+        zoomControl.setLabel("−", forSegment: 0)
+        zoomControl.setLabel("+", forSegment: 2)
         zoomControl.segmentStyle = .rounded
         zoomControl.setWidth(28, forSegment: 0)
         zoomControl.setWidth(48, forSegment: 1)
         zoomControl.setWidth(28, forSegment: 2)
         zoomControl.setToolTip("缩小", forSegment: 0)
-        zoomControl.setToolTip("适合窗口", forSegment: 1)
+        zoomControl.setToolTip("单击适合窗口，双击输入倍率", forSegment: 1)
         zoomControl.setToolTip("放大", forSegment: 2)
         zoomControl.setAccessibilityLabel("画布缩放")
         zoomControl.target = self
         zoomControl.action = #selector(zoomChanged(_:))
+        zoomControl.onPercentageDoubleClick = { [weak self] in self?.showZoomInput() }
 
         let finder = NSButton(image: NSImage(systemSymbolName: "folder", accessibilityDescription: "在访达中打开")!,
                               target: self, action: #selector(revealInFinder))
@@ -813,13 +881,63 @@ final class EditorController: NSObject, NSWindowDelegate {
         zoomControl.setEnabled(magnification < scrollView.maxMagnification, forSegment: 2)
     }
 
-    @objc private func zoomChanged(_ sender: NSSegmentedControl) {
+    @objc private func zoomChanged(_ sender: ZoomControl) {
+        pendingZoomReset?.invalidate()
+        pendingZoomReset = nil
         switch sender.selectedSegment {
         case 0: scrollView.zoom(by: 1 / 1.25)
-        case 1: scrollView.magnification = scrollView.minMagnification
+        case 1:
+            switch sender.clickCount {
+            case let count? where count >= 2: showZoomInput()
+            case .some:
+                pendingZoomReset = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
+                    guard let self else { return }
+                    self.pendingZoomReset = nil
+                    self.scrollView.zoom(to: self.scrollView.minMagnification)
+                }
+            case nil: scrollView.zoom(to: scrollView.minMagnification)
+            }
         case 2: scrollView.zoom(by: 1.25)
         default: break
         }
+    }
+
+    private func showZoomInput() {
+        pendingZoomReset?.invalidate()
+        pendingZoomReset = nil
+        scrollView.stopZoom()
+        zoomPopover?.close()
+        let controller = NSViewController()
+        controller.view = NSView(frame: NSRect(x: 0, y: 0, width: 174, height: 70))
+        let label = NSTextField(labelWithString: "缩放倍率（100–800%）")
+        label.frame = NSRect(x: 12, y: 43, width: 150, height: 17)
+        let input = NSTextField(string: zoomControl.label(forSegment: 1) ?? "100%")
+        input.frame = NSRect(x: 12, y: 12, width: 150, height: 24)
+        input.setAccessibilityLabel("自定义缩放倍率")
+        input.target = self
+        input.action = #selector(applyZoomInput(_:))
+        controller.view.addSubview(label)
+        controller.view.addSubview(input)
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+        popover.contentSize = controller.view.frame.size
+        zoomPopover = popover
+        popover.show(relativeTo: zoomControl.bounds, of: zoomControl, preferredEdge: .minY)
+        input.selectText(nil)
+    }
+
+    @objc private func applyZoomInput(_ sender: NSTextField) {
+        let text = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = (text.hasSuffix("%") ? String(text.dropLast()) : text).trimmingCharacters(in: .whitespaces)
+        guard let percent = Double(number), (100...800).contains(percent) else {
+            NSSound.beep()
+            sender.selectText(nil)
+            return
+        }
+        zoomPopover?.close()
+        scrollView.zoom(to: percent / 100)
     }
 
     @objc func revealInFinder() { NSWorkspace.shared.activateFileViewerSelecting([file]) }
@@ -831,5 +949,10 @@ final class EditorController: NSObject, NSWindowDelegate {
         window.close()
     }
 
-    func windowWillClose(_ notification: Notification) { onClose() }
+    func windowWillClose(_ notification: Notification) {
+        pendingZoomReset?.invalidate()
+        zoomPopover?.close()
+        scrollView.stopZoom()
+        onClose()
+    }
 }
